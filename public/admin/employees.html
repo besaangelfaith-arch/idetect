@@ -1,0 +1,127 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Employees</title><script>try{if(!sessionStorage.getItem('intro_seen')&&!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('intro-on');setTimeout(function(){document.documentElement.classList.remove('intro-on')},12000)}}catch(e){}</script><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/style.css"></head><body>
+<script src="/assets/intro.js"></script>
+<header class="topbar" id="nav"></header>
+<main class="page">
+  <div id="flash" class="msg hidden"></div>
+
+  <div class="card">
+    <h2>Add or update an employee</h2>
+    <p class="sub">If the Employee ID already exists, this updates that person. Scan the face again only if you want to replace it.</p>
+    <form id="f">
+      <div class="grid">
+        <div><label>Employee ID</label><input id="emp_no" required></div>
+        <div><label>Full name</label><input id="full_name" required></div>
+        <div><label>Department</label><select id="dept"><option value="">— none —</option></select></div>
+        <div><label>Role</label><input id="role" placeholder="Staff, Teacher, Manager…"></div>
+      </div>
+      <div class="scan" id="sbox" style="margin:18px 0"><video id="video" autoplay muted playsinline></video><canvas id="mesh"></canvas><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i><div class="line"></div></div>
+      <p><button type="button" id="capBtn" class="secondary" disabled>Scan face</button>
+         <span id="capMsg" class="hint">Getting the camera ready…</span></p>
+      <p><button type="submit">Save employee</button></p>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Add department</h2>
+    <form id="df" style="display:flex;gap:8px"><input id="dname" placeholder="Department name" required><button type="submit">Add</button></form>
+  </div>
+
+  <div class="card">
+    <h2>Employees</h2>
+    <table><thead><tr><th>ID</th><th>Name</th><th>Department</th><th>Role</th><th>Face scan access</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+  </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
+<script src="/assets/face.js"></script>
+<script src="/assets/admin.js"></script>
+<script>
+renderNav('employees.html');
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let descriptors = null, capturing = false, ready = false;
+
+// Live scan pattern on the camera while the admin is getting ready
+async function overlayLoop() {
+  if (ready && !capturing) {
+    const det = await detectMesh($('video'));
+    drawFaceMesh($('mesh'), det, 0, 'scan');
+    $('sbox').classList.toggle('locked', !!det);
+  }
+  setTimeout(overlayLoop, 40);
+}
+
+async function load() {
+  try {
+    const { employees, departments } = await api('/api/admin/employees');
+    const cur = $('dept').value;
+    $('dept').innerHTML = '<option value="">— none —</option>' + departments.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('');
+    $('dept').value = cur;
+    $('rows').innerHTML = employees.length ? employees.map(e => `
+      <tr><td>${esc(e.emp_no)}</td><td>${esc(e.full_name)}</td><td>${esc(e.departments ? e.departments.name : '')}</td><td>${esc(e.role)}</td>
+      <td><span class="badge ${e.is_active ? '' : 'off'}">${e.is_active ? 'Allowed' : 'Blocked'}</span></td>
+      <td><button class="secondary" data-a="toggle" data-id="${e.id}">${e.is_active ? 'Block' : 'Allow'}</button>
+          <button class="danger" data-a="delete" data-id="${e.id}">Delete</button></td></tr>`).join('')
+      : '<tr><td colspan="6">No employees yet.</td></tr>';
+  } catch (e) { flash(e.message, true); }
+}
+
+$('rows').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.a === 'delete' && !confirm('Delete this employee and all their records?')) return;
+  try { await api('/api/admin/employees', { action: b.dataset.a, id: +b.dataset.id }); load(); } catch (err) { flash(err.message, true); }
+};
+
+$('df').onsubmit = async e => {
+  e.preventDefault();
+  try { const r = await api('/api/admin/employees', { action: 'add_department', name: $('dname').value }); flash(r.message); $('dname').value = ''; load(); }
+  catch (err) { flash(err.message, true); }
+};
+
+$('f').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/admin/employees', {
+      action: 'save', emp_no: $('emp_no').value, full_name: $('full_name').value,
+      department_id: $('dept').value, role: $('role').value, descriptors
+    });
+    flash(r.message); e.target.reset(); descriptors = null;
+    $('capMsg').textContent = 'Camera is ready. Look at the camera, then tap Scan face.';
+    load();
+  } catch (err) { flash(err.message, true); }
+};
+
+(async () => {
+  try {
+    await loadFaceModels();
+    await startCamera($('video'));
+    sizeMeshCanvas($('video'), $('mesh'));
+    ready = true; overlayLoop();
+    $('capBtn').disabled = false;
+    $('capMsg').textContent = 'Camera is ready. Look at the camera, then tap Scan face.';
+  } catch (e) { $('capMsg').textContent = 'Camera problem. Please allow camera access, then refresh the page.'; }
+})();
+
+$('capBtn').onclick = async () => {
+  $('capBtn').disabled = true;
+  capturing = true;
+  const samples = [];
+  for (let i = 0; i < 12 && samples.length < 5; i++) {
+    $('capMsg').textContent = 'Scanning… ' + samples.length + ' of 5. Turn your head a little each time.';
+    const d = await readFace($('video'), $('mesh'), samples.length / 5);
+    if (d) samples.push(d);
+    await sleep(400);
+  }
+  if (samples.length < 3) {
+    descriptors = null;
+    $('capMsg').textContent = 'We could not see your face clearly. Use more light and try again.';
+  } else {
+    descriptors = samples;
+    $('capMsg').textContent = '✔ Face scanned. Now tap Save employee.';
+  }
+  $('capBtn').disabled = false;
+  capturing = false;
+};
+load();
+</script></body></html>

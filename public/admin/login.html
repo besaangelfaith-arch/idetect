@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin Login</title><script>try{if(!sessionStorage.getItem('intro_seen')&&!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('intro-on');setTimeout(function(){document.documentElement.classList.remove('intro-on')},12000)}}catch(e){}</script><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/style.css"></head><body>
+<script src="/assets/intro.js"></script>
+<main class="page" style="max-width:420px">
+  <div class="brand" style="justify-content:center;margin:30px 0 18px"><img src="/logo.svg" width="40" height="40" alt=""><span>Face DTR</span></div>
+  <div class="card">
+    <h2>Admin log in</h2><p class="sub">Only the admin can add people and see records.</p>
+    <div id="flash" class="msg err hidden"></div>
+    <form id="f">
+      <label>Username</label><input id="u" required autofocus autocomplete="username">
+      <label>Password</label><input id="p" type="password" required autocomplete="current-password">
+      <p><button type="submit">Log in</button> <a class="btn secondary" href="/">Kiosk</a></p>
+    </form>
+  </div>
+</main>
+<script src="/assets/admin.js"></script>
+<script>
+document.getElementById('f').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await api('/api/admin/login', { username: u.value, password: p.value });
+    location.href = 'employees.html';
+  } catch (err) { flash(err.message, true); }
+};
+</script>
+</body></html>

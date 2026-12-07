@@ -1,0 +1,91 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DTR</title><script>try{if(!sessionStorage.getItem('intro_seen')&&!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('intro-on');setTimeout(function(){document.documentElement.classList.remove('intro-on')},12000)}}catch(e){}</script><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/style.css"></head><body>
+<script src="/assets/intro.js"></script>
+<header class="topbar no-print" id="nav"></header>
+<main class="page">
+  <div id="flash" class="msg hidden"></div>
+  <div class="card no-print">
+    <h2>Daily Time Record</h2>
+    <form id="f" class="grid">
+      <div><label>Employee</label><select id="emp"><option value="0">All active employees</option></select></div>
+      <div><label>From</label><input type="date" id="from"></div>
+      <div><label>To</label><input type="date" id="to"></div>
+      <div style="align-self:end"><button type="submit">Show</button> <button type="button" class="secondary" onclick="window.print()">Print</button></div>
+    </form>
+  </div>
+  <div id="out"></div>
+</main>
+<script src="/assets/admin.js"></script>
+<script>
+renderNav('dtr.html');
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const hm = s => Math.floor(s / 3600) + ':' + pad(Math.floor((s % 3600) / 60));
+let first = true;
+
+async function run() {
+  try {
+    const qs = new URLSearchParams({ employee_id: $('emp').value });
+    if ($('from').value) qs.set('from', $('from').value);
+    if ($('to').value) qs.set('to', $('to').value);
+    const data = await api('/api/admin/dtr?' + qs);
+
+    if (first) {
+      $('emp').innerHTML = '<option value="0">All active employees</option>' +
+        data.allEmployees.map(e => `<option value="${e.id}">${esc(e.full_name)} (${esc(e.emp_no)})</option>`).join('');
+      first = false;
+    }
+    $('from').value = data.from; $('to').value = data.to;
+
+    const tf = new Intl.DateTimeFormat('en-US', { timeZone: data.tz, hour: 'numeric', minute: '2-digit' });
+    const tm = iso => iso ? tf.format(new Date(iso)) : '—';
+
+    const byEmp = {}; let maxPairs = 2;
+    data.logs.forEach(l => {
+      const d = (byEmp[l.employee_id] ||= {});
+      (d[l.log_date] ||= []).push(l);
+      maxPairs = Math.max(maxPairs, d[l.log_date].length);
+    });
+
+    // list of dates from..to
+    const dates = [];
+    for (let t = Date.parse(data.from + 'T00:00:00Z'); t <= Date.parse(data.to + 'T00:00:00Z'); t += 86400000) dates.push(new Date(t));
+    const fmtD = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+    const fmtW = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' });
+    const fmtL = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+
+    let html = '';
+    data.employees.forEach(e => {
+      let total = 0, daysPresent = 0, body = '';
+      dates.forEach(d => {
+        const key = d.toISOString().slice(0, 10);
+        const rows = (byEmp[e.id] || {})[key] || [];
+        let sec = 0;
+        rows.forEach(r => { if (r.time_out) sec += (Date.parse(r.time_out) - Date.parse(r.time_in)) / 1000; });
+        if (rows.length) daysPresent++;
+        total += sec;
+        const wk = [0, 6].includes(d.getUTCDay()) ? ' class="weekend"' : '';
+        let cells = '';
+        for (let i = 0; i < maxPairs; i++) {
+          const r = rows[i];
+          cells += `<td${wk}>${r ? tm(r.time_in) : ''}</td><td${wk}>${r ? tm(r.time_out) : ''}</td>`;
+        }
+        body += `<tr><td${wk}>${fmtD.format(d)}</td><td${wk}>${fmtW.format(d)}</td>${cells}<td${wk}>${rows.length ? hm(sec) : ''}</td></tr>`;
+      });
+      let head = '<th>Date</th><th>Day</th>';
+      for (let i = 1; i <= maxPairs; i++) head += i === 1 ? '<th>Time In</th><th>Time Out</th>' : `<th>Time In ${i}</th><th>Time Out ${i}</th>`;
+      html += `<div class="dtr"><h3>DAILY TIME RECORD</h3>
+        <div class="meta"><div><strong>${esc(e.full_name)}</strong> (${esc(e.emp_no)})</div>
+        <div>${esc(e.departments ? e.departments.name : '')}${e.role ? ' · ' + esc(e.role) : ''}</div>
+        <div>${fmtL.format(dates[0])} – ${fmtL.format(dates[dates.length - 1])}</div></div>
+        <table><thead><tr>${head}<th>Hours</th></tr></thead><tbody>${body}
+        <tr><th colspan="${2 + maxPairs * 2}" style="text-align:right">Total hours (${daysPresent} day${daysPresent === 1 ? '' : 's'} present)</th><th>${hm(total)}</th></tr></tbody></table>
+        <div class="cert">I certify on my honor that the above is a true and correct report of the hours of work performed, recorded by face recognition at an approved location.</div>
+        <div class="sig"><div>Employee signature</div><div>Verified by / In-charge</div></div></div>`;
+    });
+    $('out').innerHTML = html || '<div class="card">No employees found.</div>';
+  } catch (e) { flash(e.message, true); }
+}
+$('f').onsubmit = e => { e.preventDefault(); run(); };
+run();
+</script></body></html>

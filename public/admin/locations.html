@@ -1,0 +1,60 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Allowed Locations</title><script>try{if(!sessionStorage.getItem('intro_seen')&&!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('intro-on');setTimeout(function(){document.documentElement.classList.remove('intro-on')},12000)}}catch(e){}</script><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/style.css"></head><body>
+<script src="/assets/intro.js"></script>
+<header class="topbar" id="nav"></header>
+<main class="page">
+  <div id="flash" class="msg hidden"></div>
+  <div class="card">
+    <h2>Add an allowed place</h2>
+    <p class="sub">People can only time in or out when they are inside one of these places. Stand at your workplace and tap “Use my current location”.</p>
+    <form id="f">
+      <div class="grid">
+        <div><label>Name</label><input id="name" placeholder="Main Office" required></div>
+        <div><label>Latitude</label><input id="lat" required></div>
+        <div><label>Longitude</label><input id="lng" required></div>
+        <div><label>Allowed distance (meters)</label><input id="rad" type="number" value="100" min="10" max="5000"></div>
+      </div>
+      <p><button type="button" class="secondary" id="useMine">Use my current location</button>
+         <button type="submit">Save place</button> <span id="gmsg" class="hint"></span></p>
+    </form>
+  </div>
+  <div class="card">
+    <h2>Allowed places</h2>
+    <table><thead><tr><th>Name</th><th>Coordinates</th><th>Distance</th><th>Status</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+  </div>
+</main>
+<script src="/assets/admin.js"></script>
+<script>
+renderNav('locations.html');
+async function load() {
+  try {
+    const { locations } = await api('/api/admin/locations');
+    document.getElementById('rows').innerHTML = locations.length ? locations.map(r => `
+      <tr><td>${esc(r.name)}</td><td>${esc(r.latitude)}, ${esc(r.longitude)}</td><td>${esc(r.radius_m)} m</td>
+      <td><span class="badge ${r.is_active ? '' : 'off'}">${r.is_active ? 'Active' : 'Off'}</span></td>
+      <td><button class="secondary" data-a="toggle" data-id="${r.id}">Toggle</button>
+          <button class="danger" data-a="delete" data-id="${r.id}">Delete</button></td></tr>`).join('')
+      : '<tr><td colspan="5">No locations yet.</td></tr>';
+  } catch (e) { flash(e.message, true); }
+}
+document.getElementById('rows').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.a === 'delete' && !confirm('Delete this location?')) return;
+  try { await api('/api/admin/locations', { action: b.dataset.a, id: +b.dataset.id }); load(); } catch (err) { flash(err.message, true); }
+};
+document.getElementById('f').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/admin/locations', { action: 'add', name: document.getElementById('name').value, latitude: document.getElementById('lat').value, longitude: document.getElementById('lng').value, radius_m: document.getElementById('rad').value });
+    flash(r.message); e.target.reset(); document.getElementById('rad').value = 100; load();
+  } catch (err) { flash(err.message, true); }
+};
+document.getElementById('useMine').onclick = () => {
+  const m = document.getElementById('gmsg'); m.textContent = 'Getting location…';
+  navigator.geolocation.getCurrentPosition(p => {
+    document.getElementById('lat').value = p.coords.latitude.toFixed(7); document.getElementById('lng').value = p.coords.longitude.toFixed(7);
+    m.textContent = 'Got it (±' + Math.round(p.coords.accuracy) + ' m)';
+  }, e => m.textContent = 'Could not get your location. Please tap Allow for location.', { enableHighAccuracy: true, timeout: 20000 });
+};
+load();
+</script></body></html>

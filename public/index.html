@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Face DTR – Time In / Time Out</title>
+  <script>try{if(!sessionStorage.getItem('intro_seen')&&!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('intro-on');setTimeout(function(){document.documentElement.classList.remove('intro-on')},12000)}}catch(e){}</script><script>window.APP_READY=new Promise(function(r){window.__appReady=r})</script><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<script src="/assets/intro.js"></script>
+<header class="topbar">
+  <div class="brand"><img src="/logo.svg" width="34" height="34" alt=""><span>Face DTR</span></div>
+  <nav><a href="/admin/login.html">Admin</a></nav>
+</header>
+<main class="kiosk-main">
+  <div class="clock"><div id="time">--:--:--</div><div id="date"></div></div>
+  <div class="scan" id="scanbox">
+    <video id="video" autoplay muted playsinline></video>
+    <canvas id="mesh"></canvas>
+    <i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i><div class="line"></div>
+    <div class="hud" id="hud">STARTING</div>
+  </div>
+  <div id="status" class="status">Getting ready…</div>
+  <div id="gps" class="gps">Finding your location…</div>
+  <div id="result" class="result hidden"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
+<script src="/assets/face.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const NEEDED = 10; // number of clear camera frames before we check the face
+let pos = null, allowed = [], busy = false, stable = 0, lastDet = null;
+
+function setHud(text, cls) { $('hud').textContent = text; $('hud').className = 'hud' + (cls ? ' ' + cls : ''); }
+
+setInterval(() => {
+  const n = new Date();
+  $('time').textContent = n.toLocaleTimeString([], { hour12: false });
+  $('date').textContent = n.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+}, 500);
+
+fetch('/api/locations-public').then(r => r.json()).then(l => { allowed = Array.isArray(l) ? l : []; updateGps(); });
+
+function updateGps() {
+  const g = $('gps');
+  if (!pos) return;
+  if (!allowed.length) { g.className = 'gps bad'; g.textContent = '⚠ No allowed place is set up yet. Please ask your admin.'; return; }
+  let best = null;
+  allowed.forEach(l => {
+    const d = haversineM(pos.lat, pos.lng, +l.latitude, +l.longitude);
+    if (!best || d < best.d) best = { l, d };
+  });
+  if (best.d <= best.l.radius_m) {
+    g.className = 'gps ok';
+    g.textContent = '✔ You are at ' + best.l.name;
+  } else {
+    g.className = 'gps bad';
+    g.textContent = '⚠ Too far from ' + best.l.name + ' (' + Math.round(best.d) + ' m away)';
+  }
+}
+
+if (!navigator.geolocation) {
+  $('gps').className = 'gps bad'; $('gps').textContent = '⚠ This device cannot share its location.';
+} else {
+  navigator.geolocation.watchPosition(
+    p => { pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; updateGps(); },
+    () => { $('gps').className = 'gps bad'; $('gps').textContent = '⚠ Location is blocked. Please tap Allow for location.'; },
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+  );
+}
+
+function showResult(cls, html) {
+  const r = $('result');
+  r.className = 'result ' + cls;
+  r.innerHTML = html;
+  setTimeout(() => {
+    r.className = 'result hidden';
+    busy = false; stable = 0;
+    drawFaceMesh($('mesh'), null);
+  }, 4500);
+}
+
+async function submit(descriptor) {
+  try {
+    const res = await fetch('/api/clock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ descriptor, lat: pos.lat, lng: pos.lng, accuracy: pos.acc })
+    });
+    const j = await res.json();
+    if (j.ok) {
+      const tone = j.type === 'IN' ? 'ok' : 'warn';
+      drawFaceMesh($('mesh'), lastDet, 1, tone);
+      setHud(j.type === 'IN' ? 'TIME IN' : 'TIME OUT', tone);
+      $('status').textContent = j.message;
+      showResult(j.type === 'IN' ? 'in' : 'outt',
+        '<div class="r-title">✔ ' + esc(j.message) + '</div><div class="r-name">' + esc(j.name) +
+        '</div><div class="r-meta">' + esc(j.time) + ' · ' + esc(j.location) + '</div>');
+    } else {
+      drawFaceMesh($('mesh'), lastDet, 1, 'bad');
+      setHud('NOT RECORDED', 'bad');
+      $('status').textContent = 'Please try again';
+      showResult('err', '<div class="r-title">⚠ Not recorded</div><div class="r-name">' + esc(j.message) + '</div>');
+    }
+  } catch (e) {
+    drawFaceMesh($('mesh'), lastDet, 1, 'bad');
+    setHud('NO INTERNET', 'bad');
+    showResult('err', '<div class="r-title">⚠ No internet</div><div class="r-name">Please check your connection and try again.</div>');
+  }
+}
+
+async function loop() {
+  if (!busy) {
+    if (!pos) {
+      $('status').textContent = 'Waiting for your location…';
+      setHud('WAITING');
+      stable = 0;
+    } else {
+      const det = await detectMesh($('video'));
+      lastDet = det;
+      if (det) {
+        stable++;
+        const p = Math.min(stable / NEEDED, 1);
+        drawFaceMesh($('mesh'), det, p, 'scan');
+        $('scanbox').classList.add('locked');
+        $('status').textContent = 'Scanning your face… ' + Math.round(p * 100) + '%';
+        setHud('SCANNING');
+        if (stable >= NEEDED) {
+          busy = true;
+          $('status').textContent = 'Checking your face…';
+          setHud('VERIFYING');
+          const d = await readFace($('video'));
+          if (d) await submit(d); else { busy = false; stable = 0; }
+        }
+      } else {
+        stable = 0;
+        drawFaceMesh($('mesh'), null);
+        $('scanbox').classList.remove('locked');
+        $('status').textContent = 'Look at the camera';
+        setHud('NO FACE');
+      }
+    }
+  }
+  setTimeout(loop, 30);
+}
+
+(async () => {
+  try {
+    await loadFaceModels();
+    $('status').textContent = 'Starting camera…';
+    await startCamera($('video'));
+    sizeMeshCanvas($('video'), $('mesh'));
+    $('status').textContent = 'Look at the camera';
+    window.__appReady && window.__appReady();
+    loop();
+  } catch (e) {
+    window.__appReady && window.__appReady();
+    setHud('CAMERA OFF', 'bad');
+    $('status').textContent = 'Camera problem. Please tap Allow for the camera, then refresh.';
+  }
+})();
+</script>
+</body>
+</html>
