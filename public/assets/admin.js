@@ -18,7 +18,7 @@ function renderNav(active) {
   document.getElementById('nav').innerHTML =
     '<div class="brand"><img src=\"/logo.svg\" width=\"34\" height=\"34\" alt=\"\"><span>Face DTR</span></div><nav>' +
     links.map(([h, l]) => `<a href="${h}"${active === h ? ' class="active"' : ''}>${l}</a>`).join('') +
-    '<a href="/">Kiosk</a><a href="#" id="logout">Logout</a></nav>';
+    '<a href="/">Camera</a><a href="#" id="logout">Logout</a></nav>';
   document.getElementById('logout').onclick = async e => {
     e.preventDefault();
     await fetch('/api/admin/logout', { method: 'POST', credentials: 'same-origin' });
